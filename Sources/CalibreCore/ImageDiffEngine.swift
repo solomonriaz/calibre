@@ -136,6 +136,13 @@ public enum ImageDiffEngine {
         var deltaSum = 0.0
         var perPixelDelta = [UInt8](repeating: 0, count: totalPixels)
 
+        let hasAlignmentShift = dimensionsMatched && (dx != 0 || dy != 0)
+        let overlapMinX = hasAlignmentShift ? max(0, dx) : 0
+        let overlapMaxX = hasAlignmentShift ? min(width, width + dx) : width
+        let overlapMinY = hasAlignmentShift ? max(0, dy) : 0
+        let overlapMaxY = hasAlignmentShift ? min(height, height + dy) : height
+        var evaluatedPixels = 0
+
         for y in 0..<height {
             let srcBY = y - dy
             for x in 0..<width {
@@ -147,11 +154,12 @@ public enum ImageDiffEngine {
                 let aA = Int(canvasA[idxA + 3])
 
                 let srcBX = x - dx
+                let inBoundsB = srcBX >= 0 && srcBX < width && srcBY >= 0 && srcBY < height
                 let rB: Int
                 let gB: Int
                 let bB: Int
                 let aB: Int
-                if srcBX >= 0 && srcBX < width && srcBY >= 0 && srcBY < height {
+                if inBoundsB {
                     let idxB = (srcBY * width + srcBX) * 4
                     rB = Int(canvasB[idxB])
                     gB = Int(canvasB[idxB + 1])
@@ -165,21 +173,31 @@ public enum ImageDiffEngine {
                 }
 
                 lumaA[pIndex] = 0.299 * Double(rA) + 0.587 * Double(gA) + 0.114 * Double(bA)
-                lumaB[pIndex] = 0.299 * Double(rB) + 0.587 * Double(gB) + 0.114 * Double(bB)
+                lumaB[pIndex] = inBoundsB
+                    ? (0.299 * Double(rB) + 0.587 * Double(gB) + 0.114 * Double(bB))
+                    : lumaA[pIndex]
 
-                let dR = abs(rA - rB)
-                let dG = abs(gA - gB)
-                let dB = abs(bA - bB)
-                let dA = abs(aA - aB)
-                let maxChannelDelta = max(max(dR, dG), max(dB, dA))
-                let meanChannelDelta = Double(dR + dG + dB + dA) * 0.25
-                deltaSum += meanChannelDelta
-                perPixelDelta[pIndex] = UInt8(min(255, maxChannelDelta))
-
-                let isChanged = maxChannelDelta > options.pixelThreshold
-                if isChanged {
-                    changedMask[pIndex] = 1
-                    changedCount += 1
+                let inOverlap = !hasAlignmentShift || inBoundsB
+                let maxChannelDelta: Int
+                let isChanged: Bool
+                if inOverlap {
+                    evaluatedPixels += 1
+                    let dR = abs(rA - rB)
+                    let dG = abs(gA - gB)
+                    let dB = abs(bA - bB)
+                    let dA = abs(aA - aB)
+                    maxChannelDelta = max(max(dR, dG), max(dB, dA))
+                    let meanChannelDelta = Double(dR + dG + dB + dA) * 0.25
+                    deltaSum += meanChannelDelta
+                    perPixelDelta[pIndex] = UInt8(min(255, maxChannelDelta))
+                    isChanged = maxChannelDelta > options.pixelThreshold
+                    if isChanged {
+                        changedMask[pIndex] = 1
+                        changedCount += 1
+                    }
+                } else {
+                    maxChannelDelta = 0
+                    isChanged = false
                 }
 
                 if options.generateHeatmap {
@@ -205,7 +223,16 @@ public enum ImageDiffEngine {
             }
         }
 
-        let ssim = computeBlockSSIM(lumaA: lumaA, lumaB: lumaB, width: width, height: height)
+        let ssim = computeBlockSSIM(
+            lumaA: lumaA,
+            lumaB: lumaB,
+            width: width,
+            height: height,
+            minX: overlapMinX,
+            maxX: overlapMaxX,
+            minY: overlapMinY,
+            maxY: overlapMaxY
+        )
         let bestOffset = options.maxAlignmentRadius > 0
             ? estimateAlignmentOffset(
                 lumaA: lumaA,
@@ -233,8 +260,9 @@ public enum ImageDiffEngine {
             ? ImageUtilities.makeImage(fromRGBA: heatmapBytes, width: width, height: height)
             : nil
 
-        let percentage = totalPixels > 0 ? (Double(changedCount) / Double(totalPixels)) * 100.0 : 0.0
-        let meanDelta = totalPixels > 0 ? deltaSum / Double(totalPixels) : 0.0
+        let denomPixels = max(0, evaluatedPixels)
+        let percentage = denomPixels > 0 ? (Double(changedCount) / Double(denomPixels)) * 100.0 : 0.0
+        let meanDelta = denomPixels > 0 ? deltaSum / Double(denomPixels) : 0.0
 
         return ImageDiffResult(
             width: width,
@@ -390,20 +418,33 @@ public enum ImageDiffEngine {
         return luma
     }
 
-    private static func computeBlockSSIM(lumaA: [Double], lumaB: [Double], width: Int, height: Int) -> Double {
+    private static func computeBlockSSIM(
+        lumaA: [Double],
+        lumaB: [Double],
+        width: Int,
+        height: Int,
+        minX: Int = 0,
+        maxX: Int? = nil,
+        minY: Int = 0,
+        maxY: Int? = nil
+    ) -> Double {
         let blockSize = 8
         let c1 = (0.01 * 255.0) * (0.01 * 255.0)
         let c2 = (0.03 * 255.0) * (0.03 * 255.0)
+        let upperX = min(width, maxX ?? width)
+        let upperY = min(height, maxY ?? height)
+        let lowerX = max(0, minX)
+        let lowerY = max(0, minY)
 
         var ssimSum = 0.0
         var blockCount = 0
 
-        var by = 0
-        while by < height {
-            let yEnd = min(height, by + blockSize)
-            var bx = 0
-            while bx < width {
-                let xEnd = min(width, bx + blockSize)
+        var by = lowerY
+        while by < upperY {
+            let yEnd = min(upperY, by + blockSize)
+            var bx = lowerX
+            while bx < upperX {
+                let xEnd = min(upperX, bx + blockSize)
                 var sumA = 0.0
                 var sumB = 0.0
                 var n = 0.0
