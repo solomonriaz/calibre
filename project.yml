@@ -1,0 +1,51 @@
+name: Calibre
+options:
+  bundleIdPrefix: io.github.solomonriaz
+  deploymentTarget:
+    macOS: "14.0"
+  createIntermediateGroups: true
+  xcodeVersion: "16.0"
+
+settings:
+  base:
+    SWIFT_VERSION: "5.10"
+    SWIFT_STRICT_CONCURRENCY: minimal
+    MACOSX_DEPLOYMENT_TARGET: "14.0"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    ARCHS: "arm64 x86_64"
+    ONLY_ACTIVE_ARCH: NO
+    COMBINE_HIDPI_IMAGES: YES
+    CODE_SIGN_IDENTITY: "-"
+    CODE_SIGNING_ALLOWED: YES
+    DEAD_CODE_STRIPPING: YES
+    ENABLE_HARDENED_RUNTIME: YES
+
+targets:
+  Calibre:
+    type: application
+    platform: macOS
+    deploymentTarget: "14.0"
+    sources:
+      - path: Sources/CalibreCore
+      - path: Sources/CalibreApp
+        excludes:
+          - "Info.plist"
+          - "Calibre.entitlements"
+          - "Resources/Assets.xcassets"
+      - path: Sources/CalibreApp/Resources/Assets.xcassets
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_NAME: Calibre
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.solomonriaz.calibre
+        INFOPLIST_FILE: Sources/CalibreApp/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: Sources/CalibreApp/Calibre.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/../Frameworks"
+        SWIFT_EMIT_LOC_STRINGS: NO
+    scheme:
+      testTargets: []

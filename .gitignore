@@ -1,0 +1,19 @@
+# Xcode / XcodeGen generated artifacts
+*.xcodeproj
+*.xcworkspace
+DerivedData/
+build/
+.build/
+.swiftpm/
+
+# macOS Finder / editor noise
+.DS_Store
+*.swp
+*~
+xcuserdata/
+
+# Build outputs
+*.app
+*.dmg
+*.zip
+*.dSYM

@@ -1,0 +1,104 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Test, Build & Package (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 25
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show toolchain versions
+        run: |
+          sw_vers
+          xcodebuild -version
+          swift --version
+
+      - name: Run CalibreCore unit tests
+        run: swift test
+
+      - name: Install XcodeGen if missing
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build universal Release app
+        run: |
+          xcodebuild \
+            -project Calibre.xcodeproj \
+            -scheme Calibre \
+            -configuration Release \
+            -derivedDataPath build/DerivedData \
+            ARCHS="arm64 x86_64" \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_ALLOWED=YES \
+            build
+
+      - name: Verify app bundle & code signature
+        run: |
+          APP_PATH="build/DerivedData/Build/Products/Release/Calibre.app"
+          test -d "$APP_PATH"
+          codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+          lipo -info "$APP_PATH/Contents/MacOS/Calibre"
+          ls -lh "$APP_PATH/Contents/Resources/"
+
+      - name: Create DMG installer
+        run: |
+          APP_PATH="build/DerivedData/Build/Products/Release/Calibre.app"
+          STAGING="build/dmg-staging"
+          DMG_PATH="build/Calibre-macOS.dmg"
+          rm -rf "$STAGING" "$DMG_PATH"
+          mkdir -p "$STAGING"
+          cp -R "$APP_PATH" "$STAGING/"
+          ln -s /Applications "$STAGING/Applications"
+          hdiutil create \
+            -volname "Calibre" \
+            -srcfolder "$STAGING" \
+            -ov \
+            -format UDZO \
+            "$DMG_PATH"
+          rm -rf "$STAGING"
+          shasum -a 256 "$DMG_PATH" | tee build/Calibre-macOS.dmg.sha256
+
+      - name: Upload DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Calibre-macOS-dmg
+          path: |
+            build/Calibre-macOS.dmg
+            build/Calibre-macOS.dmg.sha256
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            build/Calibre-macOS.dmg
+            build/Calibre-macOS.dmg.sha256
