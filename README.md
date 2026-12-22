@@ -5,8 +5,8 @@
 <h1 align="center">Calibre</h1>
 
 <p align="center">
-  <strong>Pixel-exact optical workbench for macOS.</strong><br />
-  Float click-through reference lenses, blink-diff UI builds, auto-redact leaked secrets before sharing, and audit contrast in OKLCH &amp; WCAG 2.1 — 100% on-device.
+  <strong>A Mac app for checking designs against the real thing.</strong><br />
+  Float a design over your running app, compare two screenshots, hide secrets before you share one, and check color contrast. Everything stays on your Mac.
 </p>
 
 <p align="center">
