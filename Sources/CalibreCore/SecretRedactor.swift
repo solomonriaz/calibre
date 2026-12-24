@@ -236,8 +236,8 @@ public enum SecretRedactor {
 
     private static let compiledPatterns: [PatternSpec] = {
         let rawSpecs: [(SecretCategory, String, Double, Double, Int, Bool)] = [
-            // Private key PEM blocks or headers.
-            (.privateKey, "-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?:[\\s\\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----)?", 0.0, 0.99, 0, false),
+            // Private key PEM blocks. Without an END line, everything after the header may be the key.
+            (.privateKey, "-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?:[\\s\\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----|[\\s\\S]*)", 0.0, 0.99, 0, false),
             // AWS Access Key IDs (AKIA/ASIA).
             (.awsKey, "\\b((?:AKIA|ASIA)[0-9A-Z]{16})\\b", 3.0, 0.96, 1, false),
             // GitHub classic & fine-grained PATs / OAuth tokens.
@@ -245,7 +245,7 @@ public enum SecretRedactor {
             // Slack tokens.
             (.slackToken, "\\b(xox[baprs]-[A-Za-z0-9-]{16,120})\\b", 3.2, 0.97, 1, false),
             // OpenAI / Anthropic / Stripe keys.
-            (.apiKey, "\\b((?:sk-ant-[A-Za-z0-9_-]{16,}|sk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{18,}|(?:rk|pk)_live_[A-Za-z0-9]{16,}))\\b", 3.3, 0.94, 1, false),
+            (.apiKey, "\\b((?:sk-ant-[A-Za-z0-9_-]{16,}|sk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{18,}|(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}))\\b", 3.3, 0.94, 1, false),
             // JWTs (header.payload.signature).
             (.jwt, "\\b(eyJ[A-Za-z0-9_-]{8,}\\.eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,})\\b", 3.5, 0.95, 1, false),
             // Bearer authorization headers.
@@ -459,9 +459,12 @@ public enum SecretRedactor {
     ) -> [RedactionFinding] {
         guard imageWidth > 0, imageHeight > 0 else { return [] }
         var findings: [RedactionFinding] = []
+        let keyLines = enabledCategories.contains(.privateKey) ? privateKeyLines(in: lines) : []
 
         for line in lines {
-            let matches = scan(text: line.text, enabledCategories: enabledCategories)
+            let matches = keyLines.contains(line.id)
+                ? [wholeLine(line.text, category: .privateKey)]
+                : scan(text: line.text, enabledCategories: enabledCategories)
             guard !matches.isEmpty else { continue }
 
             let lineRect = visionRectToPixelRect(
@@ -499,6 +502,38 @@ public enum SecretRedactor {
             return mergeOverlappingFindings(findings)
         }
         return findings
+    }
+
+    /// A private key spans many lines, and only the first and the last one say so. Finds all of them,
+    /// down to the END line, or to the bottom if the screenshot cuts the key off.
+    private static func privateKeyLines(in lines: [OCRLine]) -> Set<UUID> {
+        let sorted = lines.sorted { $0.normalizedMidYTopDown < $1.normalizedMidYTopDown }
+        var found: Set<UUID> = []
+        for (start, header) in sorted.enumerated() where names("BEGIN", in: header.text) {
+            for line in sorted[start...] where line.boundingBox.minX < header.boundingBox.maxX
+                && header.boundingBox.minX < line.boundingBox.maxX {
+                found.insert(line.id)
+                if names("END", in: line.text) { break }
+            }
+        }
+        return found
+    }
+
+    private static func names(_ edge: String, in text: String) -> Bool {
+        text.range(of: "\\b\(edge) [A-Z0-9 ]*PRIVATE KEY", options: .regularExpression) != nil
+    }
+
+    private static func wholeLine(_ text: String, category: SecretCategory) -> SecretMatch {
+        SecretMatch(
+            category: category,
+            range: text.startIndex..<text.endIndex,
+            charOffset: 0,
+            charLength: text.count,
+            matchedText: text,
+            maskedPreview: maskPreview(text, category: category),
+            confidence: 0.99,
+            entropy: shannonEntropy(text)
+        )
     }
 
     /// Merges overlapping pixel rectangles with optional gap tolerance.
