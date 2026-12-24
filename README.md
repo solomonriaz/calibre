@@ -53,7 +53,7 @@ Designers and engineers bounce between five disconnected tools just to verify a 
 - Deterministic secret & PII scanner combining regex signatures, **Shannon entropy filtering**, and **Luhn checksum verification**:
   - AWS access keys (`AKIA` / `ASIA`)
   - GitHub tokens (`ghp_`, `gho_`, `github_pat_`)
-  - OpenAI / Anthropic / Stripe keys (`sk-`, `sk-ant-`, `rk_live_`, `pk_live_`)
+  - OpenAI / Anthropic / Stripe keys (`sk-`, `sk-ant-`, `sk_live_`, `rk_live_`, `pk_live_` and their `_test_` forms)
   - Slack tokens (`xox[baprs]-`)
   - JWTs (`eyJ…`) & `Bearer` headers
   - PEM private key blocks

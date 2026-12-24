@@ -51,6 +51,32 @@ final class SecretRedactorTests: XCTestCase {
         XCTAssertEqual(ipMatches.first?.category, .ipv4)
     }
 
+    func testDetectsEveryKindOfStripeKey() {
+        for prefix in ["sk_live_", "sk_test_", "rk_live_", "rk_test_", "pk_live_", "pk_test_"] {
+            let text = SecretRedactor.redactText("key=" + prefix + "4eC39HqLyjWDarjtT1zdp7dc")
+            XCTAssertEqual(text, "key=[REDACTED_API_KEY]", prefix)
+        }
+    }
+
+    func testCoversEveryLineOfAPrivateKeyInAScreenshot() {
+        func covered(_ texts: [String]) -> [Bool] {
+            let lines = texts.enumerated().map { row, text in
+                OCRLine(text: text, boundingBox: CGRect(x: 0.1, y: 0.8 - 0.1 * Double(row), width: 0.6, height: 0.05))
+            }
+            let findings = SecretRedactor.scan(lines: lines, imageWidth: 1000, imageHeight: 1000)
+            return lines.map { line in
+                let rect = SecretRedactor.visionRectToPixelRect(line.boundingBox, imageWidth: 1000, imageHeight: 1000)
+                return findings.contains { $0.rect.union(rect) == $0.rect }
+            }
+        }
+        let key = ["-----BEGIN RSA PRIVATE KEY-----", "MIIEowIBAAKCAQEAx7Vb2nq", "Qk3TzP0sLmW9yR4uHfE8dC1a"]
+        XCTAssertEqual(
+            covered(["user = solomon"] + key + ["-----END RSA PRIVATE KEY-----", "port = 8080"]),
+            [false, true, true, true, true, false]
+        )
+        XCTAssertEqual(covered(key), [true, true, true], "the screenshot ends before the key does")
+    }
+
     func testRejectsInvalidLuhnAndLowEntropyDecoys() {
         XCTAssertTrue(SecretRedactor.isValidLuhn("4532 0151 1283 0366"))
         XCTAssertFalse(SecretRedactor.isValidLuhn("4532 0151 1283 0367"))
